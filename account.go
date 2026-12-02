@@ -94,8 +94,8 @@ func providerError(err error) error {
 }
 
 // addAccount registers a stored account, reports its device and starts polling.
-func (h *handler) addAccount(c oauthClient, s storedAccount) *account {
-	a := &account{email: s.Email, client: c, refresh: s.RefreshToken, poke: make(chan struct{}, 1)}
+func (h *handler) addAccount(s storedAccount) *account {
+	a := &account{email: s.Email, client: s.client(), refresh: s.RefreshToken, poke: make(chan struct{}, 1)}
 	h.mu.Lock()
 	if old := h.accounts[a.email]; old != nil && old.stop != nil {
 		old.stop()

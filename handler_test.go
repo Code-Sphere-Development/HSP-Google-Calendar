@@ -121,6 +121,17 @@ func TestLoginErrors(t *testing.T) {
 	if c := finish(s, redirectURI+"/?state=other&code=code-alice"); c != "state_mismatch" {
 		t.Errorf("state: %s", c)
 	}
+	// The state is required: a bare code, a query without state and an error
+	// answer with a foreign or missing state are all rejected.
+	for _, in := range []string{"code-alice", "4/0AbCdEf-xyz", redirectURI + "/?code=code-alice", "code=code-alice",
+		redirectURI + "/?state=&code=code-alice", redirectURI + "/?error=access_denied", redirectURI + "/?state=other&error=access_denied"} {
+		if c := finish(s, in); c != "state_mismatch" {
+			t.Errorf("%q: %s, want state_mismatch", in, c)
+		}
+	}
+	if f.lastVerifier != "" {
+		t.Error("code was exchanged without a valid state")
+	}
 	if c := finish(s, redirectURI+"/?state="+st+"&error=access_denied"); c != "access_denied" {
 		t.Errorf("denied: %s", c)
 	}
@@ -204,8 +215,8 @@ func TestParseRedirect(t *testing.T) {
 		{"  ?code=abc&state=s#frag ", "abc", "s", false},
 		{"code=abc&state=s", "abc", "s", false},
 		{"4/0AbCdEf-xyz", "4/0AbCdEf-xyz", "", false},
-		{"http://127.0.0.1:38519/?error=access_denied&state=s", "", "", true},
-		{"http://127.0.0.1:38519/?state=s", "", "", true},
+		{"http://127.0.0.1:38519/?error=access_denied&state=s", "", "s", true},
+		{"http://127.0.0.1:38519/?state=s", "", "s", true},
 		{"", "", "", true},
 		{"two words", "", "", true},
 	}
@@ -258,21 +269,21 @@ func TestMultipleAccountsAndRemove(t *testing.T) {
 		t.Error("device still there")
 	}
 	data, _ := store{dir: dir}.load()
-	if len(data.Accounts) != 1 || data.ClientID == "" {
+	if len(data.Accounts) != 1 || data.Accounts[0].Email != "bob@example.com" || data.Accounts[0].ClientID != testClientID {
 		t.Errorf("store = %+v", data)
 	}
 	if _, err := h.Action(context.Background(), "remove", mustJSON(map[string]string{"email": "alice@example.com"})); err == nil {
 		t.Error("second remove worked")
 	}
-	// The last one takes the client secret with it.
+	// The last one takes its client secret with it (it is stored with the account).
 	if _, err := h.Action(context.Background(), "remove", mustJSON(map[string]string{"email": "bob@example.com"})); err != nil {
 		t.Fatal(err)
 	}
 	data, _ = store{dir: dir}.load()
-	if len(data.Accounts) != 0 || data.ClientID != "" || data.ClientSecret != "" {
+	if len(data.Accounts) != 0 {
 		t.Errorf("store = %+v", data)
 	}
-	if raw, _ := os.ReadFile(filepath.Join(dir, accountsFile)); strings.Contains(string(raw), "secret") && strings.Contains(string(raw), testClientSecret) {
+	if raw, _ := os.ReadFile(filepath.Join(dir, accountsFile)); strings.Contains(string(raw), testClientSecret) {
 		t.Error("client secret left in the file")
 	}
 	cals, err = h.Calendars(context.Background())
@@ -544,5 +555,72 @@ func TestStartWithoutDataDir(t *testing.T) {
 	var pe *pluginsdk.Error
 	if !errors.As(err, &pe) || pe.Code != "storage" {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestClientIsKeptPerAccount(t *testing.T) {
+	f, _ := aliceFake(t)
+	bob := &fakeAccount{email: "bob@example.com", code: "code-bob", refresh: "refresh-bob-secret", cid: "9999999999-bob.apps.googleusercontent.com", csecret: "GOCSPX-bobs-own-client",
+		calendars: []map[string]any{cal("bob@example.com", "Bob", true)}}
+	f.accounts = append(f.accounts, bob)
+	dir := t.TempDir()
+	h, _ := newHandler(t, f, dir)
+	if _, err := login(t, h, "code-alice"); err != nil {
+		t.Fatal(err)
+	}
+	// A second account with another client does not replace the first one's.
+	if _, err := loginWith(t, h, "code-bob", bob.cid, bob.csecret); err != nil {
+		t.Fatal(err)
+	}
+	data, err := store{dir: dir}.load()
+	if err != nil || len(data.Accounts) != 2 {
+		t.Fatalf("%+v %v", data, err)
+	}
+	if a := data.Accounts[0]; a.Email != "alice@example.com" || a.ClientID != testClientID || a.ClientSecret != testClientSecret {
+		t.Errorf("alice = %+v", a)
+	}
+	if b := data.Accounts[1]; b.ClientID != bob.cid || b.ClientSecret != bob.csecret {
+		t.Errorf("bob = %+v", b)
+	}
+	// Both accounts keep working (each refreshes with its own client), also after a restart.
+	h2, _ := newHandler(t, f, dir)
+	if cals, err := h2.Calendars(context.Background()); err != nil || len(cals) != 3 {
+		t.Fatalf("%v %v", cals, err)
+	}
+	// Removing one account removes only its client.
+	if _, err := h2.Action(context.Background(), "remove", mustJSON(map[string]string{"email": "alice@example.com"})); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = store{dir: dir}.load()
+	if len(data.Accounts) != 1 || data.Accounts[0].ClientID != bob.cid {
+		t.Errorf("store = %+v", data)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, accountsFile)); strings.Contains(string(raw), testClientSecret) {
+		t.Error("removed account's client secret left in the file")
+	}
+	// start without client data offers the client of an existing account.
+	if _, err := h2.Action(context.Background(), "start", mustJSON(map[string]string{})); err != nil {
+		t.Errorf("start with saved client: %v", err)
+	}
+}
+
+func TestLegacyStoreIsMigrated(t *testing.T) {
+	dir := t.TempDir()
+	legacy := `{"version":1,"client_id":"` + testClientID + `","client_secret":"` + testClientSecret + `","accounts":[{"email":"alice@example.com","refresh_token":"refresh-alice-secret"}]}`
+	if err := os.WriteFile(filepath.Join(dir, accountsFile), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := store{dir: dir}.load()
+	if err != nil || len(d.Accounts) != 1 || d.Accounts[0].ClientID != testClientID || d.ClientID != "" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	if err := (store{dir: dir}).save(d); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, accountsFile))
+	var back map[string]any
+	_ = json.Unmarshal(raw, &back)
+	if _, ok := back["client_id"]; ok {
+		t.Errorf("top-level client written: %s", raw)
 	}
 }

@@ -15,21 +15,30 @@ const accountsFile = "accounts.json"
 // storedAccount is a signed-in Google account. The refresh token lives here
 // (plugin data directory, mode 0600) and nowhere else; it is never part of an
 // action result, a log line, an error or a state.
+//
+// The OAuth client (the "Desktop app" client the user created) is kept per
+// account: adding an account with another client never replaces the client
+// of an existing one.
 type storedAccount struct {
 	Email        string `json:"email"` // lower case; the stable ID of the account
 	RefreshToken string `json:"refresh_token"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
 }
 
-// storeData is the content of accounts.json: the OAuth client the user
-// created in the Google Cloud Console (shared by all accounts) and the accounts.
+func (a storedAccount) client() oauthClient {
+	return oauthClient{ID: a.ClientID, Secret: a.ClientSecret}
+}
+
+// storeData is the content of accounts.json. ClientID/ClientSecret at the top
+// level are only read from files of version 0.1.0 (one client for all
+// accounts): load copies them to the accounts, save never writes them.
 type storeData struct {
 	Version      int             `json:"version"`
 	ClientID     string          `json:"client_id,omitempty"`
 	ClientSecret string          `json:"client_secret,omitempty"`
 	Accounts     []storedAccount `json:"accounts"`
 }
-
-func (d storeData) client() oauthClient { return oauthClient{ID: d.ClientID, Secret: d.ClientSecret} }
 
 // store keeps the data in dir; an empty dir means no storage.
 type store struct{ dir string }
@@ -51,11 +60,16 @@ func (s store) load() (storeData, error) {
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return storeData{}, fmt.Errorf("%s is not valid JSON", accountsFile)
 	}
-	for _, a := range d.Accounts {
-		if a.Email == "" || a.Email != strings.ToLower(a.Email) || a.RefreshToken == "" {
+	for i := range d.Accounts {
+		a := &d.Accounts[i]
+		if a.ClientID == "" && a.ClientSecret == "" { // file of version 0.1.0
+			a.ClientID, a.ClientSecret = d.ClientID, d.ClientSecret
+		}
+		if a.Email == "" || a.Email != strings.ToLower(a.Email) || a.RefreshToken == "" || a.ClientID == "" || a.ClientSecret == "" {
 			return storeData{}, fmt.Errorf("%s: an account entry is invalid", accountsFile)
 		}
 	}
+	d.ClientID, d.ClientSecret = "", ""
 	sort.Slice(d.Accounts, func(i, j int) bool { return d.Accounts[i].Email < d.Accounts[j].Email })
 	return d, nil
 }
@@ -65,7 +79,8 @@ func (s store) save(d storeData) error {
 	if s.dir == "" {
 		return errors.New("the plugin has no data directory")
 	}
-	d.Version = 1
+	d.Version = 2
+	d.ClientID, d.ClientSecret = "", ""
 	if d.Accounts == nil {
 		d.Accounts = []storedAccount{}
 	}

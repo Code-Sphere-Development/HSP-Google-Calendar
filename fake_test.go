@@ -88,11 +88,20 @@ const (
 
 // fakeAccount is what the fake Google knows about one account.
 type fakeAccount struct {
-	email     string
-	code      string // valid authorization code
-	refresh   string
-	calendars []map[string]any
-	events    map[string][]map[string]any // by calendar ID
+	email        string
+	code         string // valid authorization code
+	refresh      string
+	calendars    []map[string]any
+	events       map[string][]map[string]any // by calendar ID
+	cid, csecret string                      // the OAuth client of this account; empty: the test client
+}
+
+func (a *fakeAccount) clientOK(id, secret string) bool {
+	cid, cs := a.cid, a.csecret
+	if cid == "" {
+		cid, cs = testClientID, testClientSecret
+	}
+	return id == cid && secret == cs
 }
 
 // fakeGoogle serves the token endpoint, revoke and the Calendar API.
@@ -140,7 +149,11 @@ func (f *fakeGoogle) token(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_ = r.ParseForm()
-	if r.Form.Get("client_id") != testClientID || r.Form.Get("client_secret") != testClientSecret {
+	known := false
+	for _, a := range f.accounts {
+		known = known || a.clientOK(r.Form.Get("client_id"), r.Form.Get("client_secret"))
+	}
+	if !known {
 		writeJSON(w, 401, map[string]any{"error": "invalid_client"})
 		return
 	}
@@ -149,6 +162,10 @@ func (f *fakeGoogle) token(w http.ResponseWriter, r *http.Request) {
 		for _, a := range f.accounts {
 			if a.code != "" && a.code == r.Form.Get("code") {
 				a.code = "" // single use
+				if !a.clientOK(r.Form.Get("client_id"), r.Form.Get("client_secret")) {
+					writeJSON(w, 401, map[string]any{"error": "invalid_client"})
+					return
+				}
 				if r.Form.Get("code_verifier") == "" || r.Form.Get("redirect_uri") != redirectURI {
 					writeJSON(w, 400, map[string]any{"error": "invalid_grant"})
 					return
@@ -170,6 +187,10 @@ func (f *fakeGoogle) token(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, a := range f.accounts {
 			if a.refresh != "" && a.refresh == r.Form.Get("refresh_token") {
+				if !a.clientOK(r.Form.Get("client_id"), r.Form.Get("client_secret")) {
+					writeJSON(w, 401, map[string]any{"error": "invalid_client"})
+					return
+				}
 				writeJSON(w, 200, map[string]any{"access_token": f.newAccess(a), "expires_in": 3600})
 				return
 			}
@@ -293,7 +314,12 @@ func newHandler(t *testing.T, f *fakeGoogle, dir string) (*handler, *recSink) {
 // login runs start+finish for the account with the code.
 func login(t *testing.T, h *handler, code string) (json.RawMessage, error) {
 	t.Helper()
-	res, err := h.Action(context.Background(), "start", mustJSON(map[string]string{"client_id": testClientID, "client_secret": testClientSecret}))
+	return loginWith(t, h, code, testClientID, testClientSecret)
+}
+
+func loginWith(t *testing.T, h *handler, code, cid, csecret string) (json.RawMessage, error) {
+	t.Helper()
+	res, err := h.Action(context.Background(), "start", mustJSON(map[string]string{"client_id": cid, "client_secret": csecret}))
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}

@@ -87,7 +87,7 @@ func (h *handler) start(ctx context.Context, out sink, raw json.RawMessage) erro
 		return nil
 	}
 	for _, a := range data.Accounts {
-		h.addAccount(data.client(), a)
+		h.addAccount(a)
 	}
 	return nil
 }

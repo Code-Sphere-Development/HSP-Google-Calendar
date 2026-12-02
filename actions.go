@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -63,7 +64,7 @@ func (h *handler) actionList() (json.RawMessage, error) {
 		items = append(items, a.status())
 	}
 	return json.Marshal(map[string]any{"accounts": items, "configured": len(items) > 0,
-		"client_saved": data.ClientID != "", "has_storage": h.st.dir != ""})
+		"client_saved": len(data.Accounts) > 0, "has_storage": h.st.dir != ""})
 }
 
 func (h *handler) actionStart(payload json.RawMessage) (json.RawMessage, error) {
@@ -83,9 +84,12 @@ func (h *handler) actionStart(payload json.RawMessage) (json.RawMessage, error) 
 		if err != nil {
 			return nil, pluginsdk.Errorf("storage", "%v", err)
 		}
-		if c = data.client(); c.ID == "" {
+		// Default: the client of the first account (by email). It is only used
+		// for this login; every account keeps the client it was added with.
+		if len(data.Accounts) == 0 {
 			return nil, pluginsdk.Errorf("client_missing", "client ID and secret are needed")
 		}
+		c = data.Accounts[0].client()
 	}
 	if c.ID == "" || c.Secret == "" {
 		return nil, pluginsdk.Errorf("client_missing", "client ID and secret are needed")
@@ -130,6 +134,14 @@ func (h *handler) actionFinish(ctx context.Context, payload json.RawMessage) (js
 		return nil, pluginsdk.Errorf("session_expired", "the login expired, start again")
 	}
 	code, state, err := parseRedirect(in.Redirected)
+	// The state is required: only the full redirected address of this very
+	// login is accepted (a bare code or another login's address is not).
+	if subtle.ConstantTimeCompare([]byte(state), []byte(s.state)) != 1 {
+		if err != nil && state == "" && !strings.Contains(in.Redirected, "=") {
+			return nil, pluginsdk.Errorf("bad_redirect", "the pasted text holds no code")
+		}
+		return nil, pluginsdk.Errorf("state_mismatch", "the address belongs to another login")
+	}
 	if err != nil {
 		var oe *oauthError
 		if errors.As(err, &oe) {
@@ -140,9 +152,6 @@ func (h *handler) actionFinish(ctx context.Context, payload json.RawMessage) (js
 			return nil, pluginsdk.Errorf("auth_failed", "Google reported an error")
 		}
 		return nil, pluginsdk.Errorf("bad_redirect", "the pasted text holds no code")
-	}
-	if state != "" && state != s.state {
-		return nil, pluginsdk.Errorf("state_mismatch", "the address belongs to another login")
 	}
 	h.dropSession(in.Session) // the code is single use
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
@@ -178,8 +187,7 @@ func (h *handler) actionFinish(ctx context.Context, payload json.RawMessage) (js
 	if err != nil {
 		return nil, pluginsdk.Errorf("storage", "%v", err)
 	}
-	data.ClientID, data.ClientSecret = s.client.ID, s.client.Secret
-	acc := storedAccount{Email: email, RefreshToken: tr.RefreshToken}
+	acc := storedAccount{Email: email, RefreshToken: tr.RefreshToken, ClientID: s.client.ID, ClientSecret: s.client.Secret}
 	replaced := false
 	for i := range data.Accounts {
 		if data.Accounts[i].Email == email {
@@ -192,7 +200,7 @@ func (h *handler) actionFinish(ctx context.Context, payload json.RawMessage) (js
 	if err := h.st.save(data); err != nil {
 		return nil, pluginsdk.Errorf("storage", "saving failed")
 	}
-	h.addAccount(s.client, acc)
+	h.addAccount(acc)
 	_ = h.out.ProviderChanged(pluginsdk.ProvideCalendar)
 	return json.Marshal(map[string]any{"email": email, "calendars": len(calendarInfos(email, entries, false)), "replaced": replaced})
 }
@@ -241,9 +249,6 @@ func (h *handler) actionRemove(ctx context.Context, payload json.RawMessage) (js
 		}
 	}
 	data.Accounts = kept
-	if len(kept) == 0 { // no secret is left lying around
-		data.ClientID, data.ClientSecret = "", ""
-	}
 	if err := h.st.save(data); err != nil {
 		return nil, pluginsdk.Errorf("storage", "saving failed")
 	}

@@ -176,7 +176,9 @@ func authURL(ep endpoints, clientID, state, verifier string) string {
 }
 
 // parseRedirect reads what the user pasted: the whole address the browser
-// ended on, only its query, or the bare code. state is "" for a bare code.
+// ended on, only its query, or the bare code. state is "" for a bare code
+// (the caller rejects it: the state must match). state is also returned with
+// an error answer, so the caller can check it first.
 func parseRedirect(s string) (code, state string, err error) {
 	s = strings.TrimSpace(s)
 	if s == "" || len(s) > 4096 {
@@ -202,10 +204,10 @@ func parseRedirect(s string) (code, state string, err error) {
 		return "", "", err
 	}
 	if e := q.Get("error"); e != "" {
-		return "", "", &oauthError{Code: sanitizeCode(e)}
+		return "", q.Get("state"), &oauthError{Code: sanitizeCode(e)}
 	}
 	if q.Get("code") == "" {
-		return "", "", errors.New("no code")
+		return "", q.Get("state"), errors.New("no code")
 	}
 	return q.Get("code"), q.Get("state"), nil
 }
