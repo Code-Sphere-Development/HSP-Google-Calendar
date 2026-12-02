@@ -62,12 +62,12 @@ läuft alles im eigenen Google-Cloud-Projekt, kostenlos.
 
 **Verwaltung → Geräte & Dienste → Integrationen → Gerät hinzufügen → „Google-Konto für den Kalender verbinden“.**
 
-1. Client-ID und Client-Schlüssel eintragen (nur beim ersten Konto; danach merkt sich das Plugin den Client) und **Anmeldung starten**.
+1. Client-ID und Client-Schlüssel eintragen und **Anmeldung starten**. Das Plugin speichert den Client **je Konto**; bei weiteren Konten kann der Client eines bestehenden Kontos wiederverwendet oder unter „Anderen OAuth-Client verwenden“ ein anderer eingetragen werden, ohne dass ein bestehendes Konto seinen Client verliert.
 2. Die angezeigte Adresse **kopieren** und in einem Browser öffnen, in dem das Google-Konto angemeldet ist (das kann ein beliebiger Rechner sein; er
    braucht keine Verbindung zu HomeSphere). Den Lesezugriff erlauben.
 3. Der Browser leitet danach auf `http://127.0.0.1:38519/?state=…&code=…` um. Dort lauscht niemand, es erscheint eine Fehlerseite („Verbindung
-   abgelehnt“) – das ist gewollt. Die **komplette Adresse aus der Adressleiste** kopieren, ins Feld einfügen und **Konto verbinden**. (Der Code allein
-   reicht ebenfalls.)
+   abgelehnt“) – das ist gewollt. Die **komplette Adresse aus der Adressleiste** kopieren, ins Feld einfügen und **Konto verbinden**. Der Code allein
+   wird bewusst abgelehnt: Die Adresse muss die Kennung (`state`) dieser Anmeldung enthalten.
 4. Das Plugin tauscht den Code gegen die Zugangsdaten, liest die Kalenderliste, erkennt das Konto an seinem Hauptkalender und legt Gerät und Kalender an.
 
 Weitere Konten: dasselbe noch einmal (mit dem anderen Konto im Browser). Ein Konto, das schon verbunden ist, wird dabei neu angemeldet (Ersatz des Tokens).
@@ -75,7 +75,7 @@ Höchstens 10 Konten.
 
 Die **Übersichtsseite** (Verwaltung → Erweiterungen → Plugins → Google Kalender) listet die Konten nach E-Mail sortiert mit Status und Anzahl der Kalender
 und bietet **Entfernen**. Beim Entfernen widerruft das Plugin den Token bei Google (soweit erreichbar), zieht das Gerät zurück und löscht den Token;
-das Entfernen des letzten Kontos löscht auch Client-ID und -Schlüssel.
+dabei verschwindet auch der Client-Schlüssel dieses Kontos (andere Konten behalten ihren).
 
 ### Einstellungen
 
@@ -84,12 +84,12 @@ das Entfernen des letzten Kontos löscht auch Client-ID und -Schlüssel.
 
 ## Sicherheit
 
-- Das Google-Passwort wird nie eingegeben. Der **Refresh-Token** und der **Client-Schlüssel** liegen im Datenverzeichnis des Plugins in `accounts.json`
+- Das Google-Passwort wird nie eingegeben. Der **Refresh-Token** und der **Client-Schlüssel** (beide je Konto) liegen im Datenverzeichnis des Plugins in `accounts.json`
   (atomar geschrieben, Rechte `0600`) und nie in Logs, Fehlern, Zuständen oder Aktionsergebnissen (per Test geprüft). Der Client-Schlüssel eines
   „Desktop-App“-Clients gilt bei Google nicht als vertraulich im strengen Sinn, wird aber trotzdem wie ein Geheimnis behandelt. Ein Sicherungsbild des
   Datenverzeichnisses enthält diese Daten.
 - Zugriffstokens (1 Stunde gültig) bleiben nur im Speicher. Die Anmeldesitzung (PKCE-Verifier, `state`) lebt höchstens 10 Minuten im Speicher; die
-  Seite bekommt nur eine zufällige Sitzungskennung. Der `state` wird geprüft, der Code ist einmalig.
+  Seite bekommt nur eine zufällige Sitzungskennung. Der `state` ist Pflicht und wird geprüft (nur die komplette Adresse dieser Anmeldung wird akzeptiert), der Code ist einmalig. Dateien der Version 0.1.0 (ein Client für alle Konten) werden beim Laden auf Clients je Konto umgestellt.
 - Alle Anfragen haben Zeitgrenzen und Größenlimits (8 MiB), TLS wird geprüft, Weiterleitungen werden nicht verfolgt. Es wird nur der Lese-Bereich
   `calendar.readonly` angefragt. Das Plugin öffnet keinen Port.
 - Die Plugin-Seiten laufen in der abgeschotteten Ansicht (kein Formular-Versand, keine eigenen Abrufe, Texte und Aktionen über die Schnittstelle von HomeSphere) und
@@ -103,7 +103,7 @@ Geräteerkennung im LAN). Das Datenverzeichnis muss auf einem Volume liegen, son
 ## Was geprüft ist und was nicht
 
 - **Geprüft (automatische Tests gegen einen lokalen Google-Nachbau):** Anmeldeablauf mit PKCE und allen Fehlerzweigen (falscher Code, falscher Client, abgelehnt,
-  fremder `state`, abgelaufene Sitzung, kein Refresh-Token), Token-Erneuerung (abgelaufen, von Google abgelehnt → neu holen, widerrufen → `auth_failed`), Seitenweise
+  fehlender oder fremder `state` (auch bloßer Code), abgelaufene Sitzung, kein Refresh-Token), Token-Erneuerung (abgelaufen, von Google abgelehnt → neu holen, widerrufen → `auth_failed`), Seitenweise
   Terminabfrage, Abbildung von Terminen/Ganztägigem/Wiederholungen/Farben/Titeln, mehrere Konten, Persistenz (Neustart, Rechte `0600`), Entfernen mit Widerruf, Zustandswechsel mit je
   einer Warnung, keine Geheimnisse in Logs/Ergebnissen, Regeln der Seite für die abgeschottete Ansicht, Texte de/en.
 - **Nicht gegen das echte Google geprüft:** Es gab keinen Zugriff auf ein Google-Konto. Die Abläufe (Endpunkte, Parameter, Fehlercodes) folgen der Google-Dokumentation. Zu prüfen
