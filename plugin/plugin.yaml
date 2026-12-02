@@ -1,0 +1,34 @@
+id: googlecalendar
+name: {de: Google Kalender, en: Google Calendar}
+version: 0.1.0
+protocol: 1
+executable: plugin-googlecalendar   # built by `make build` (go build .)
+config_schema: schema.json
+translations: i18n
+provides: [calendar]
+ui:
+  pages:   # admin-only; the core serves the script only to users who may see the page
+    - id: googlecalendar
+      title: {de: Google Kalender, en: Google Calendar}
+      icon: "mdi:google"
+      element: gcal-page
+      script: ui/gcal-page.js
+      min: admin
+    - id: add   # opened inside the "Gerät hinzufügen" dialog, not listed next to the overview
+      title: {de: Google-Konto für den Kalender verbinden, en: Connect a Google account for the calendar}
+      icon: "mdi:google"
+      element: gcal-add-page
+      script: ui/gcal-page.js
+      min: admin
+  add_device:   # the entry in the central "Gerät hinzufügen" dialog
+    page: add
+    title: {de: Google-Konto für den Kalender verbinden, en: Connect a Google account for the calendar}
+    description: {de: Ein Google-Konto anmelden und seine Kalender in HomeSphere anzeigen (nur lesend), en: Sign in a Google account and show its calendars in HomeSphere (read only)}
+    icon: "mdi:google"
+  actions:   # all admin-only: they list, add and remove accounts
+    - {id: status, min: admin}
+    - {id: list, min: admin}
+    - {id: refresh, min: admin}
+    - {id: start, min: admin}
+    - {id: finish, min: admin}
+    - {id: remove, min: admin}
