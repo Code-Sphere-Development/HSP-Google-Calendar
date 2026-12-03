@@ -1,6 +1,6 @@
 id: googlecalendar
 name: {de: Google Kalender, en: Google Calendar}
-version: 0.1.1
+version: 0.2.0
 protocol: 1
 executable: plugin-googlecalendar   # built by `make build` (go build .)
 config_schema: schema.json
@@ -23,7 +23,7 @@ ui:
   add_device:   # the entry in the central "Gerät hinzufügen" dialog
     page: add
     title: {de: Google-Konto für den Kalender verbinden, en: Connect a Google account for the calendar}
-    description: {de: Ein Google-Konto anmelden und seine Kalender in HomeSphere anzeigen (nur lesend), en: Sign in a Google account and show its calendars in HomeSphere (read only)}
+    description: {de: Ein Google-Konto anmelden, seine Kalender in HomeSphere anzeigen und Termine eintragen, en: Sign in a Google account, show its calendars in HomeSphere and add events}
     icon: "mdi:google"
   actions:   # all admin-only: they list, add and remove accounts
     - {id: status, min: admin}
@@ -31,4 +31,6 @@ ui:
     - {id: refresh, min: admin}
     - {id: start, min: admin}
     - {id: finish, min: admin}
+    - {id: oauth_callback, min: admin}   # the platform's OAuth redirect hands code and state to it
+    - {id: login_status, min: admin}
     - {id: remove, min: admin}
