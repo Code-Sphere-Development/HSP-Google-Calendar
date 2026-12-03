@@ -30,7 +30,10 @@ func (h *handler) Calendars(ctx context.Context) ([]pluginsdk.CalendarInfo, erro
 			}
 		}
 		answered = true
-		out = append(out, calendarInfos(a.email, entries, len(accs) > 1)...)
+		a.mu.Lock()
+		writable := canWrite(a.scope)
+		a.mu.Unlock()
+		out = append(out, calendarInfos(a.email, entries, len(accs) > 1, writable)...)
 	}
 	if !answered {
 		return nil, providerError(firstErr)

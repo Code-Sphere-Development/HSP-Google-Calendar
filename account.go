@@ -24,8 +24,10 @@ const (
 type account struct {
 	email  string
 	client oauthClient
+	flow   string // flowWeb or flowLoopback
 
 	mu      sync.Mutex
+	scope   string // granted scope; writes need canWrite(scope)
 	refresh string
 	access  string
 	expiry  time.Time
@@ -95,7 +97,7 @@ func providerError(err error) error {
 
 // addAccount registers a stored account, reports its device and starts polling.
 func (h *handler) addAccount(s storedAccount) *account {
-	a := &account{email: s.Email, client: s.client(), refresh: s.RefreshToken, poke: make(chan struct{}, 1)}
+	a := &account{email: s.Email, client: s.client(), flow: s.Flow, scope: s.Scope, refresh: s.RefreshToken, poke: make(chan struct{}, 1)}
 	h.mu.Lock()
 	if old := h.accounts[a.email]; old != nil && old.stop != nil {
 		old.stop()
@@ -256,7 +258,8 @@ func (h *handler) poll(ctx context.Context, a *account) {
 func (a *account) status() map[string]any {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	st := map[string]any{"email": a.email, "connected": nil, "error": a.code, "calendars": len(a.cals)}
+	st := map[string]any{"email": a.email, "connected": nil, "error": a.code, "calendars": len(a.cals),
+		"writable": canWrite(a.scope), "flow": a.flow}
 	if a.known {
 		st["connected"] = a.ok
 	}

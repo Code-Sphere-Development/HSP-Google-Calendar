@@ -18,16 +18,72 @@ import (
 
 // Google does not allow calendar scopes in the device authorization flow
 // (only openid/email/profile, Drive file scopes and YouTube), so the plugin
-// uses the authorization code flow with PKCE and a loopback redirect: the
-// user opens the consent URL on any machine, the browser ends on
-// http://127.0.0.1:<port>/?code=… (nothing listens there) and the user pastes
-// that address back.
+// uses the authorization code flow with PKCE. Two ways back from Google:
+//
+//   - "web" (the normal one): a "Web application" OAuth client whose
+//     authorized redirect URI is the platform's OAuth callback
+//     (https://<platform>/api/v1/plugins/googlecalendar/oauth/callback). The
+//     platform hands code and state to the action oauth_callback.
+//   - "loopback" (fallback for installs without an https address): a
+//     "Desktop app" client and the redirect to http://127.0.0.1:<port>. Nothing
+//     listens there, so the user pastes the address the browser ends on.
 const (
-	scopeCalendarRO = "https://www.googleapis.com/auth/calendar.readonly"
-	redirectURI     = "http://127.0.0.1:38519"
-	maxBody         = 8 << 20
-	requestTimeout  = 30 * time.Second
+	scopeCalendarRO = "https://www.googleapis.com/auth/calendar.readonly" // accounts of version 0.1.x, "Nur lesen"
+	// scopeEvents lets the plugin read and write events; the calendar list
+	// (names, colours, who may write) needs its own read-only scope.
+	scopeEvents       = "https://www.googleapis.com/auth/calendar.events"
+	scopeCalendarList = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+	redirectURI       = "http://127.0.0.1:38519" // loopback flow
+	callbackPath      = "/api/v1/plugins/googlecalendar/oauth/callback"
+	maxBody           = 8 << 20
+	requestTimeout    = 30 * time.Second
 )
+
+// Login flows (storedAccount.Flow, authSession.flow).
+const (
+	flowWeb      = "web"
+	flowLoopback = "loopback"
+)
+
+// scopesFor is the scope string requested for an account.
+func scopesFor(readOnly bool) string {
+	if readOnly {
+		return scopeCalendarRO
+	}
+	return scopeEvents + " " + scopeCalendarList
+}
+
+// canWrite reports whether a granted scope string allows writing events
+// (accounts of version 0.1.x hold only the read-only scope).
+func canWrite(scope string) bool {
+	for _, s := range strings.Fields(scope) {
+		if s == scopeEvents || s == "https://www.googleapis.com/auth/calendar" {
+			return true
+		}
+	}
+	return false
+}
+
+// validRedirect checks a redirect URI of the web flow: the platform's
+// callback of this plugin, https (http only for localhost and 127.0.0.1,
+// which Google allows), without credentials, query or fragment. The page
+// gets it from the platform (action oauth_redirect_uri); Google itself only
+// accepts what is registered for the client.
+func validRedirect(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 300 || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery ||
+		u.Path != callbackPath || strings.ContainsAny(raw, " \\\t\r\n") {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		h := u.Hostname()
+		return h == "localhost" || h == "127.0.0.1" || h == "::1"
+	}
+	return false
+}
 
 // endpoints are the Google URLs (replaced in tests).
 type endpoints struct{ Auth, Token, Revoke, API string }
@@ -41,7 +97,8 @@ func defaultEndpoints() endpoints {
 	}
 }
 
-// oauthClient is the "Desktop app" OAuth client of the user.
+// oauthClient is the OAuth client of the user ("Web application" for the
+// web flow, "Desktop app" for the loopback flow).
 type oauthClient struct{ ID, Secret string }
 
 var (
@@ -93,6 +150,7 @@ type tokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope"`
 	Error        string `json:"error"`
 }
 
@@ -165,12 +223,17 @@ func challengeOf(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// authURL is the consent URL. prompt=consent makes Google return a refresh token.
-func authURL(ep endpoints, clientID, state, verifier string) string {
+// authURL is the consent URL. prompt=consent makes Google return a refresh
+// token (and ask again for a wider scope); loginHint (an account to upgrade)
+// preselects the account.
+func authURL(ep endpoints, clientID, redirect, scope, state, verifier, loginHint string) string {
 	q := url.Values{
-		"client_id": {clientID}, "redirect_uri": {redirectURI}, "response_type": {"code"},
-		"scope": {scopeCalendarRO}, "access_type": {"offline"}, "prompt": {"consent"},
+		"client_id": {clientID}, "redirect_uri": {redirect}, "response_type": {"code"},
+		"scope": {scope}, "access_type": {"offline"}, "prompt": {"consent"},
 		"state": {state}, "code_challenge": {challengeOf(verifier)}, "code_challenge_method": {"S256"},
+	}
+	if loginHint != "" {
+		q.Set("login_hint", loginHint)
 	}
 	return ep.Auth + "?" + q.Encode()
 }

@@ -186,15 +186,23 @@ func TestLoginErrors(t *testing.T) {
 }
 
 func TestAuthURL(t *testing.T) {
-	u := authURL(defaultEndpoints(), testClientID, "st", "verifier")
+	u := authURL(defaultEndpoints(), testClientID, redirectURI, scopesFor(false), "st", "verifier", "")
 	p, err := url.Parse(u)
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := p.Query()
-	if p.Host != "accounts.google.com" || q.Get("scope") != scopeCalendarRO || q.Get("code_challenge_method") != "S256" ||
-		q.Get("access_type") != "offline" || q.Get("redirect_uri") != redirectURI || q.Get("code_challenge") != challengeOf("verifier") || q.Get("state") != "st" {
+	if p.Host != "accounts.google.com" || q.Get("scope") != scopeEvents+" "+scopeCalendarList || q.Get("code_challenge_method") != "S256" ||
+		q.Get("access_type") != "offline" || q.Get("prompt") != "consent" || q.Get("response_type") != "code" ||
+		q.Get("redirect_uri") != redirectURI || q.Get("code_challenge") != challengeOf("verifier") || q.Get("state") != "st" ||
+		q.Get("client_id") != testClientID || q.Has("login_hint") {
 		t.Errorf("url = %s", u)
+	}
+	// Read only, web redirect address and an account to upgrade.
+	web := "https://home.example.org" + callbackPath
+	q2 := mustQuery(t, authURL(defaultEndpoints(), testClientID, web, scopesFor(true), "st2", "v", "a@example.com"))
+	if q2.Get("scope") != scopeCalendarRO || q2.Get("redirect_uri") != web || q2.Get("login_hint") != "a@example.com" || q2.Get("state") != "st2" {
+		t.Errorf("web/read-only url = %v", q2)
 	}
 	// RFC 7636 appendix B.
 	if got := challengeOf("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"); got != "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM" {
@@ -244,7 +252,7 @@ func TestMultipleAccountsAndRemove(t *testing.T) {
 	if err != nil || len(cals) != 3 {
 		t.Fatalf("%v %v", cals, err)
 	}
-	if cals[0].Name != "Alice (alice@example.com)" || cals[0].Color != "#9fe1e7" || cals[0].ID != "alice@example.com|alice@example.com" || cals[0].Writable {
+	if cals[0].Name != "Alice (alice@example.com)" || cals[0].Color != "#9fe1e7" || cals[0].ID != "alice@example.com|alice@example.com" || !cals[0].Writable {
 		t.Errorf("cal = %+v", cals[0])
 	}
 	if cals[2].Name != "Bob (bob@example.com)" {
@@ -319,7 +327,7 @@ func TestOccurrencesPagingAndMapping(t *testing.T) {
 	for _, o := range occ {
 		byKey[o.Key] = o
 	}
-	if o := byKey["e1"]; o.Title != "Zahnarzt" || o.Start != "2026-12-03T10:00:00+01:00" || o.AllDay || o.UID != "e1@google.com" {
+	if o := byKey["e1"]; o.Title != "Zahnarzt" || o.Start != "2026-12-03T10:00:00+01:00" || o.AllDay || o.UID != "e1" {
 		t.Errorf("e1 = %+v", o)
 	}
 	if o := byKey["e3"]; !o.AllDay || o.Start != "2026-12-24" || o.End != "2026-12-27" {
@@ -623,4 +631,13 @@ func TestLegacyStoreIsMigrated(t *testing.T) {
 	if _, ok := back["client_id"]; ok {
 		t.Errorf("top-level client written: %s", raw)
 	}
+}
+
+func mustQuery(t *testing.T, raw string) url.Values {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Query()
 }

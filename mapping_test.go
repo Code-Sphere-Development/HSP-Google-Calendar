@@ -55,9 +55,23 @@ func TestCalendarInfos(t *testing.T) {
 		{ID: "d", Summary: "D", Hidden: true, AccessRole: "owner"},
 		{ID: "e", AccessRole: "reader"},
 	}
-	got := calendarInfos("u@x", entries, false)
+	got := calendarInfos("u@x", entries, false, false)
 	if len(got) != 3 || got[0].Name != "Mein A" || got[0].Color != "#aabbcc" || got[1].Color != "" || got[2].Name != "e" {
 		t.Errorf("%+v", got)
+	}
+	for _, g := range got {
+		if g.Writable {
+			t.Errorf("%s writable without the write scope", g.Name)
+		}
+	}
+	// With the write scope only writer and owner calendars are writable.
+	entries = append(entries, calListEntry{ID: "w", Summary: "W", AccessRole: "writer"}, calListEntry{ID: "f", Summary: "F", AccessRole: "freeBusyReader"})
+	w := map[string]bool{}
+	for _, g := range calendarInfos("u@x", entries, true, true) {
+		w[g.ID] = g.Writable
+	}
+	if !w["u@x|a@x"] || !w["u@x|w"] || w["u@x|b"] || w["u@x|e"] || w["u@x|f"] {
+		t.Errorf("writable by calendar: %v", w)
 	}
 	if e, id, ok := splitCalendarKey(got[0].ID); !ok || e != "u@x" || id != "a@x" {
 		t.Errorf("%s %s %v", e, id, ok)

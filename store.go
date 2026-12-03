@@ -24,7 +24,18 @@ type storedAccount struct {
 	RefreshToken string `json:"refresh_token"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
+	// Scope is what Google granted (space separated); empty for accounts of
+	// version 0.1.x, which hold only the read-only scope.
+	Scope string `json:"scope,omitempty"`
+	// Flow is how the account logged in: flowWeb ("Web application" client)
+	// or flowLoopback ("Desktop app" client; also the value of old accounts).
+	// A later "Schreibzugriff erteilen" uses the same way, as the client type
+	// decides which redirect addresses Google accepts.
+	Flow string `json:"flow,omitempty"`
 }
+
+// writable says whether the granted scope allows writing events.
+func (a storedAccount) writable() bool { return canWrite(a.Scope) }
 
 func (a storedAccount) client() oauthClient {
 	return oauthClient{ID: a.ClientID, Secret: a.ClientSecret}
@@ -67,6 +78,9 @@ func (s store) load() (storeData, error) {
 		}
 		if a.Email == "" || a.Email != strings.ToLower(a.Email) || a.RefreshToken == "" || a.ClientID == "" || a.ClientSecret == "" {
 			return storeData{}, fmt.Errorf("%s: an account entry is invalid", accountsFile)
+		}
+		if a.Flow != flowWeb { // accounts of version 0.1.x logged in with the loopback flow
+			a.Flow = flowLoopback
 		}
 	}
 	d.ClientID, d.ClientSecret = "", ""

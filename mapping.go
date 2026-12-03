@@ -26,8 +26,10 @@ func splitCalendarKey(key string) (email, calID string, ok bool) {
 
 // calendarInfos maps the calendar list of an account. With several accounts
 // the name gets the account in parentheses. Sorted as Google returns them
-// (the core sorts by name); deleted and hidden calendars are skipped.
-func calendarInfos(email string, entries []calListEntry, multiAccount bool) []pluginsdk.CalendarInfo {
+// (the core sorts by name); deleted and hidden calendars are skipped. A
+// calendar is Writable if the account holds the write scope and Google lets it
+// write there (accessRole writer or owner).
+func calendarInfos(email string, entries []calListEntry, multiAccount, accountWritable bool) []pluginsdk.CalendarInfo {
 	out := []pluginsdk.CalendarInfo{}
 	for _, e := range entries {
 		if e.Deleted || e.Hidden || e.ID == "" || !accessOK[e.AccessRole] && e.AccessRole != "" {
@@ -47,12 +49,14 @@ func calendarInfos(email string, entries []calListEntry, multiAccount bool) []pl
 		if colorRe.MatchString(e.BackgroundColor) {
 			color = strings.ToLower(e.BackgroundColor)
 		}
-		// Writable stays false: the core does not send write operations yet and
-		// the plugin only asks for the read-only scope.
-		out = append(out, pluginsdk.CalendarInfo{ID: calendarKey(email, e.ID), Name: name, Color: color})
+		out = append(out, pluginsdk.CalendarInfo{ID: calendarKey(email, e.ID), Name: name, Color: color,
+			Writable: accountWritable && roleWrites(e.AccessRole)})
 	}
 	return out
 }
+
+// roleWrites reports whether the accessRole of a calendar allows writing events.
+func roleWrites(role string) bool { return role == "writer" || role == "owner" }
 
 // mapEvents turns events into occurrences; cancelled events and events with
 // an unreadable time are skipped.
@@ -79,11 +83,9 @@ func mapEvents(locale string, events []apiEvent) []pluginsdk.Occurrence {
 				title = text(locale, "untitled")
 			}
 		}
-		uid := e.ICalUID
-		if uid == "" {
-			uid = e.ID
-		}
-		out = append(out, pluginsdk.Occurrence{Key: e.ID, UID: uid, Title: title, Description: e.Description,
+		// The UID is Google's event ID: the core addresses the event with it
+		// when it writes (update_event, delete_event).
+		out = append(out, pluginsdk.Occurrence{Key: e.ID, UID: e.ID, Title: title, Description: e.Description,
 			Location: e.Location, Start: start, End: end, AllDay: allDay, Recurring: e.RecurringEventID != ""})
 	}
 	return out

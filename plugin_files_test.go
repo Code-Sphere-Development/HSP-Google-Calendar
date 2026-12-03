@@ -61,15 +61,15 @@ func TestManifest(t *testing.T) {
 			t.Errorf("manifest lacks %q", want)
 		}
 	}
-	if n := strings.Count(m, "min: admin"); n != 8 { // 2 pages + 6 actions
-		t.Errorf("%d admin-only entries, want 8", n)
+	if n := strings.Count(m, "min: admin"); n != 10 { // 2 pages + 8 actions
+		t.Errorf("%d admin-only entries, want 10", n)
 	}
 	for _, bad := range []string{"min: control", "min: view"} {
 		if strings.Contains(m, bad) {
 			t.Errorf("manifest has %q", bad)
 		}
 	}
-	for _, a := range []string{"status", "list", "refresh", "start", "finish", "remove"} {
+	for _, a := range []string{"status", "list", "refresh", "start", "finish", "oauth_callback", "login_status", "remove"} {
 		if !strings.Contains(m, "{id: "+a+", min: admin}") {
 			t.Errorf("action %s missing or not admin-only", a)
 		}
@@ -153,7 +153,7 @@ func TestTextsBothWays(t *testing.T) {
 	}
 	// Codes of pluginsdk.Errorf and of codeOf in the Go sources.
 	var codes []string
-	for _, f := range []string{"actions.go", "account.go", "provider.go"} {
+	for _, f := range []string{"actions.go", "account.go", "provider.go", "write.go"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -194,7 +194,7 @@ func TestPageWorksInSandbox(t *testing.T) {
 	}
 	for _, call := range regexp.MustCompile(`call\('(\w+)'`).FindAllStringSubmatch(js, -1) {
 		switch call[1] {
-		case "list", "start", "finish", "remove":
+		case "list", "start", "finish", "remove", "login_status", "oauth_redirect_uri":
 		default:
 			t.Errorf("page calls action %q", call[1])
 		}

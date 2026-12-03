@@ -1,6 +1,7 @@
 // Command plugin-googlecalendar brings Google Calendars into HomeSphere
-// (provides: [calendar], read only) and shows per account whether the
-// connection works (see plugin/plugin.yaml).
+// (provides: [calendar]) and lets one create, change and delete events there
+// (accounts with write access, calendars where Google allows it). It shows per
+// account whether the connection works (see plugin/plugin.yaml).
 package main
 
 import (
@@ -42,6 +43,11 @@ type handler struct {
 	manual    bool          // no polling loops: tests call poll themselves
 	now       func() time.Time
 }
+
+var (
+	_ pluginsdk.CalendarProvider = (*handler)(nil)
+	_ pluginsdk.CalendarWriter   = (*handler)(nil)
+)
 
 func main() { pluginsdk.Run("googlecalendar", &handler{}) }
 

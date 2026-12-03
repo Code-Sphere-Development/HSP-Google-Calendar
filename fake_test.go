@@ -94,6 +94,15 @@ type fakeAccount struct {
 	calendars    []map[string]any
 	events       map[string][]map[string]any // by calendar ID
 	cid, csecret string                      // the OAuth client of this account; empty: the test client
+	scope        string                      // scope the token endpoint reports; empty: read and write
+}
+
+// grantedScope is what the fake token endpoint reports.
+func (a *fakeAccount) grantedScope() string {
+	if a.scope != "" {
+		return a.scope
+	}
+	return scopeEvents + " " + scopeCalendarList
 }
 
 func (a *fakeAccount) clientOK(id, secret string) bool {
@@ -121,6 +130,17 @@ type fakeGoogle struct {
 	lastVerifier string
 	reject401    bool // reject the next API call with 401 once
 	eventQueries []map[string]string
+	redirects    map[string]bool // redirect URIs the token endpoint accepts besides the loopback one
+	writes       []fakeWrite     // what the Calendar API was asked to write
+	etagSeq      int
+	bumpOnGet    bool // a GET of one event answers its etag and then changes it (a concurrent edit)
+	seenScope    string
+}
+
+// fakeWrite records one write request.
+type fakeWrite struct {
+	method, path, ifMatch, query string
+	body                         map[string]any
 }
 
 func newFake(t *testing.T, accs ...*fakeAccount) *fakeGoogle {
@@ -166,12 +186,12 @@ func (f *fakeGoogle) token(w http.ResponseWriter, r *http.Request) {
 					writeJSON(w, 401, map[string]any{"error": "invalid_client"})
 					return
 				}
-				if r.Form.Get("code_verifier") == "" || r.Form.Get("redirect_uri") != redirectURI {
+				if ru := r.Form.Get("redirect_uri"); r.Form.Get("code_verifier") == "" || (ru != redirectURI && !f.redirects[ru]) {
 					writeJSON(w, 400, map[string]any{"error": "invalid_grant"})
 					return
 				}
 				f.lastVerifier = r.Form.Get("code_verifier")
-				resp := map[string]any{"access_token": f.newAccess(a), "expires_in": 3600, "token_type": "Bearer"}
+				resp := map[string]any{"access_token": f.newAccess(a), "expires_in": 3600, "token_type": "Bearer", "scope": a.grantedScope()}
 				if a.refresh != "" {
 					resp["refresh_token"] = a.refresh
 				}
@@ -260,6 +280,9 @@ func (f *fakeGoogle) events(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	a := f.auth(w, r)
 	if a == nil {
+		return
+	}
+	if f.writeAPI(w, r, a) {
 		return
 	}
 	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.EscapedPath(), "/calendar/calendars/"), "/events")
