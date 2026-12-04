@@ -179,3 +179,7 @@ make package SMARTHOME=/pfad/zu/smarthome   # Pakete in dist/
 
 `go.work` (nicht eingecheckt) bindet das SDK aus dem HomeSphere-Checkout ein (es braucht `CalendarWriter` und die Schreib-Operationen, also den Stand ab 0.8.6). Ein Release entsteht durch einen Tag
 `v<version>` (gleich der Version in `plugin/plugin.yaml`); der Workflow baut gegen HomeSphere `v0.8.6`.
+
+## Logo
+
+Das Logo (`plugin/ui/logo.svg`) stammt von [Simple Icons](https://simpleicons.org) (CC0). Die Marke gehört ihrem jeweiligen Inhaber; die Nutzung des Logos bedeutet keine Verbindung zum Inhaber.
